@@ -27,6 +27,11 @@ namespace MatchZy
 
         public FakeConVar<string> matchStartMessage = new("matchzy_match_start_message", "Message to show when the match starts. Use $$$ to break message into multiple lines. Set to \"\" to disable.", "");
 
+
+        public FakeConVar<int> maxPauseCount = new("matchzy_max_pause_count", "Maximum number of pauses allowed during a match. Default value: 2", 2);
+
+        public FakeConVar<int> pauseTime = new("matchzy_pause_time", "Pause time of pauses. Default value: 60", 60);
+
         [ConsoleCommand("matchzy_whitelist_enabled_default", "Whether Whitelist is enabled by default or not. Default value: false")]
         public void MatchZyWLConvar(CCSPlayerController? player, CommandInfo command)
         {

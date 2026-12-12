@@ -8,6 +8,7 @@ using CounterStrikeSharp.API.Modules.Utils;
 using CounterStrikeSharp.API.Modules.Timers;
 using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Modules.Events;
+using PanoramaVote;
 
 
 namespace MatchZy
@@ -38,6 +39,24 @@ namespace MatchZy
         public bool isMatchLive = false;
         public long liveMatchId = -1;
         public int autoStartMode = 1;
+        public CPanoramaVote voteHandler;
+
+
+        // 投票状态
+private bool isVoteInProgress = false;
+private string voteInProgressType = "";
+
+// 解除暂停投票冷却
+private DateTime lastUnpauseVoteTime = DateTime.MinValue;
+
+// 自动解除暂停计时器
+private CounterStrikeSharp.API.Modules.Timers.Timer? autoUnpauseTimer = null;
+
+// 暂停起始时间（用于计算剩余秒数）
+private DateTime pauseStartTime;
+
+// 已投票玩家（旧版已有，保留）
+private HashSet<int> votedPlayers = new HashSet<int>();
 
         public bool mapReloadRequired = false;
 
@@ -131,6 +150,8 @@ namespace MatchZy
         }
 
         public override void Load(bool hotReload) {
+
+            voteHandler = new CPanoramaVote(this);
             
             LoadAdmins();
 

@@ -5,6 +5,7 @@ using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Utils;
 using System.Text.RegularExpressions;
+using PanoramaVote;
 
 namespace MatchZy
 {
@@ -20,12 +21,10 @@ namespace MatchZy
                 string WLStatus = isWhitelistRequired ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
                 if (player == null)
                 {
-                    //ReplyToUserCommand(player, $"Whitelist is now {WLStatus}!");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.wl", WLStatus]);
                 }
                 else
                 {
-                    //player.PrintToChat($"{chatPrefix} Whitelist is now {ChatColors.Green}{WLStatus}{ChatColors.Default}!");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.wl", WLStatus]);
                 }
             }
@@ -45,14 +44,11 @@ namespace MatchZy
                 string GlobalNadesStatus = isSaveNadesAsGlobalEnabled ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
                 if (player == null)
                 {
-                    //ReplyToUserCommand(player, $"Saving/Loading Lineups Globally is now {GlobalNadesStatus}!");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.globalnades", GlobalNadesStatus]);
                 }
                 else
                 {
-                    //player.PrintToChat($"{chatPrefix} Saving/Loading Lineups Globally is now {ChatColors.Green}{GlobalNadesStatus}{ChatColors.Default}!");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.globalnades", GlobalNadesStatus]);
-
                 }
             }
             else
@@ -81,13 +77,11 @@ namespace MatchZy
                     }
                     if (playerReadyStatus[player.UserId.Value])
                     {
-                        // player.PrintToChat($"{chatPrefix} You are already ready!");
                         PrintToPlayerChat(player, Localizer["matchzy.ready.markedready"]);
                     }
                     else
                     {
                         playerReadyStatus[player.UserId.Value] = true;
-                        // player.PrintToChat($"{chatPrefix} {Localizer["matchzy.youareready"]}");
                         PrintToPlayerChat(player, Localizer["matchzy.ready.markedready"]);
                     }
                     CheckLiveRequired();
@@ -129,16 +123,19 @@ namespace MatchZy
             }
         }
 
+        // ==================== 刀局选边相关 ====================
+
         [ConsoleCommand("css_stay", "Stays after knife round")]
         public void OnTeamStay(CCSPlayerController? player, CommandInfo? command)
         {
             if (player == null || !isSideSelectionPhase) return;
+            if (isVoteInProgress && voteInProgressType == "knife_switch") return;
 
             Log($"[!stay command] {player.UserId}, TeamNum: {player.TeamNum}, knifeWinner: {knifeWinner}, isSideSelectionPhase: {isSideSelectionPhase}");
+
             if (player.TeamNum == knifeWinner)
             {
                 PrintToAllChat(Localizer["matchzy.knife.decidedtostay", knifeWinnerName]);
-                // Server.PrintToChatAll($"{chatPrefix} {ChatColors.Green}{knifeWinnerName}{ChatColors.Default} has decided to stay!");
                 StartLive();
             }
         }
@@ -148,6 +145,7 @@ namespace MatchZy
         public void OnTeamSwitch(CCSPlayerController? player, CommandInfo? command)
         {
             if (player == null || !isSideSelectionPhase) return;
+            if (isVoteInProgress && voteInProgressType == "knife_switch") return;
 
             Log($"[!switch command] {player.UserId}, TeamNum: {player.TeamNum}, knifeWinner: {knifeWinner}, isSideSelectionPhase: {isSideSelectionPhase}");
 
@@ -156,26 +154,129 @@ namespace MatchZy
                 Server.ExecuteCommand("mp_swapteams;");
                 SwapSidesInTeamData(true);
                 PrintToAllChat(Localizer["matchzy.knife.decidedtoswitch", knifeWinnerName]);
-                // Server.PrintToChatAll($"{chatPrefix} {ChatColors.Green}{knifeWinnerName}{ChatColors.Default} has decided to switch!");
                 StartLive();
             }
+        }
+
+        [ConsoleCommand("css_knifevote", "Vote after knife round")]
+        public void OnKnifeVote(CCSPlayerController? player, CommandInfo? command)
+        {
+            bool isConsole = (player == null);
+            int playerId = isConsole ? -1 : player?.UserId ?? -1;
+            int playerTeamNum = isConsole ? knifeWinner : player?.TeamNum ?? -1;
+
+            Log($"[!knifevote command] 发起者: {(isConsole ? "控制台" : playerId.ToString())}, knifeWinner: {knifeWinner}, isSideSelectionPhase: {isSideSelectionPhase}");
+
+            if (!isSideSelectionPhase) return;
+
+            if (!isConsole && playerTeamNum != knifeWinner)
+            {
+                ReplyToUserCommand(player, "只有刀局获胜方才能发起换边投票。");
+                return;
+            }
+
+            if (isVoteInProgress)
+            {
+                ReplyToUserCommand(player, "当前已有投票进行中，请稍后再试。");
+                return;
+            }
+
+            RecipientFilter teamFilter = new RecipientFilter();
+            foreach (var p in Utilities.GetPlayers())
+            {
+                if (p != null && p.TeamNum == knifeWinner && p.IsValid && p.Connected == PlayerConnectedState.Connected)
+                {
+                    teamFilter.Add(p);
+                }
+            }
+
+            if (teamFilter.Count == 0)
+            {
+                if (!isConsole)
+                    ReplyToUserCommand(player, "你的队伍没有有效玩家，无法发起投票。");
+                return;
+            }
+
+            isVoteInProgress = true;
+            voteInProgressType = "knife_switch";
+            CPanoramaVote.votePassedMessage = "#SFUI_vote_passed";
+            CPanoramaVote.vote_type_int = -1;
+            voteHandler.Init();
+
+            Server.NextFrame(() =>
+            {
+                voteHandler.SendYesNoVote(
+                    30.0f,
+                    VoteConstants.VOTE_CALLER_SERVER,
+                    "#SFUI_Vote_SwapCamp_PWA",
+                    $"{knifeWinnerName} 是否选择交换阵营？",
+                    teamFilter,
+                    (info) => HandleKnifeVoteResult(info, teamFilter.Count),
+                    VoteHandlerCallback
+                );
+            });
+        }
+
+        private bool HandleKnifeVoteResult(YesNoVoteInfo info, int totalEligibleVoters)
+        {
+            isVoteInProgress = false;
+            CPanoramaVote.CurrentVoteType = voteInProgressType;
+
+            Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] {ChatColors.Green}刀局投票结果: {ChatColors.Red}不换边 = {ChatColors.Green}{info.no_votes} | {ChatColors.Red}换边 = {ChatColors.Green}{info.yes_votes}");
+
+            int requiredVotes = (int)Math.Ceiling(totalEligibleVoters * 0.6);
+            bool votePassed = info.yes_votes >= requiredVotes;
+
+            if (votePassed)
+            {
+                Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 投票结果: {knifeWinnerName} 决定{ChatColors.Red}换边{ChatColors.White}。");
+                Server.ExecuteCommand("mp_swapteams;");
+                SwapSidesInTeamData(true);
+                CPanoramaVote.votePassedMessage = "#SFUI_Vote_SwapCamp_Passed_PWA";
+                CPanoramaVote.votePassedChatMessage = $"{knifeWinnerName} 决定换边";
+            }
+            else
+            {
+                Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 投票结果: {knifeWinnerName} 决定{ChatColors.Green}不换边{ChatColors.White}。");
+            }
+
+            Server.ExecuteCommand("mp_warmup_pausetimer 0;");
+            Server.ExecuteCommand("mp_warmuptime 15;");
+            isSideSelectionPhase = false;
+
+            Server.NextFrame(() =>
+            {
+                Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 比赛将在 15 秒后开始。");
+            });
+
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(18000);
+                Server.NextFrame(() => StartLive());
+            });
+
+            return votePassed;
         }
 
         [ConsoleCommand("css_t", "Switches team to Terrorist")]
         public void OnTCommand(CCSPlayerController? player, CommandInfo? command)
         {
+            if (isVoteInProgress && voteInProgressType == "knife_switch") return;
             if (player == null || player.UserId == null) return;
-            if (isVeto) {
+
+            if (isVeto)
+            {
                 HandleSideChoice(CsTeam.Terrorist, player.UserId.Value);
                 return;
             }
 
-            if (isSideSelectionPhase && player.TeamNum == knifeWinner) {
-                if (player.Team == CsTeam.Terrorist) {
+            if (isSideSelectionPhase && player.TeamNum == knifeWinner)
+            {
+                if (player.Team == CsTeam.Terrorist)
                     OnTeamStay(player, command);
-                } else {
+                else
                     OnTeamSwitch(player, command);
-                }
+                return;
             }
 
             if (!isPractice) return;
@@ -185,24 +286,29 @@ namespace MatchZy
         [ConsoleCommand("css_ct", "Switches team to Counter-Terrorist")]
         public void OnCTCommand(CCSPlayerController? player, CommandInfo? command)
         {
+            if (isVoteInProgress && voteInProgressType == "knife_switch") return;
             if (player == null || player.UserId == null) return;
-            if (isVeto) {
+
+            if (isVeto)
+            {
                 HandleSideChoice(CsTeam.CounterTerrorist, player.UserId.Value);
                 return;
             }
 
-            if (isSideSelectionPhase && player.TeamNum == knifeWinner) {
-                if (player.Team == CsTeam.CounterTerrorist) {
+            if (isSideSelectionPhase && player.TeamNum == knifeWinner)
+            {
+                if (player.Team == CsTeam.CounterTerrorist)
                     OnTeamStay(player, command);
-                } else {
+                else
                     OnTeamSwitch(player, command);
-                }
                 return;
             }
 
             if (!isPractice) return;
             SideSwitchCommand(player, CsTeam.CounterTerrorist);
         }
+
+        // ==================== 暂停相关命令 ====================
 
         [ConsoleCommand("css_tech", "Pause the match")]
         public void OnTechCommand(CCSPlayerController? player, CommandInfo? command)
@@ -239,72 +345,108 @@ namespace MatchZy
             ForceUnpauseMatch(player, command);
         }
 
-        [ConsoleCommand("css_unpause", "Unpause the match")]
+        [ConsoleCommand("css_unpause", "Vote to unpause the match")]
+        [ConsoleCommand("css_un", "Vote to unpause the match")]
+        [ConsoleCommand("css_up", "Vote to unpause the match")]
         public void OnUnpauseCommand(CCSPlayerController? player, CommandInfo? command)
         {
-            if (isMatchLive && isPaused)
+            if (player == null) return;
+            if (!isMatchLive || !isPaused) return;
+
+            // 管理员强制暂停只能由管理员解除
+            if ((string)unpauseData["pauseTeam"] == "Admin" || pauseTeamName1 == "管理员强制")
             {
-                var pauseTeamName = unpauseData["pauseTeam"];
-                if ((string)pauseTeamName == "Admin" && player != null)
-                {
-                    PrintToPlayerChat(player, Localizer["matchzy.pause.onlyadmincanunpause"]);
-                    return;
-                }
+                PrintToPlayerChat(player, Localizer["matchzy.pause.onlyadmincanunpause"]);
+                return;
+            }
 
-                // Technical pause: the pausing team can cancel it before it takes effect, and after the time limit any team can unpause.
-                if (player != null && (player.TeamNum == 2 || player.TeamNum == 3))
-                {
-                    Team unpausingTeam = player.TeamNum == 2 ? reverseTeamSides["TERRORIST"] : reverseTeamSides["CT"];
-                    if (HandleTechPauseUnpause(player, unpausingTeam == matchzyTeam1 ? 1 : 2)) return;
-                }
+            if (isVoteInProgress)
+            {
+                ReplyToUserCommand(player, "当前已有投票进行中，请稍后再试。");
+                return;
+            }
 
-                string unpauseTeamName = "Admin";
-                string remainingUnpauseTeam = "Admin";
-                if (player?.TeamNum == 2)
-                {
-                    unpauseTeamName = reverseTeamSides["TERRORIST"].teamName;
-                    remainingUnpauseTeam = reverseTeamSides["CT"].teamName;
-                    if (!(bool)unpauseData["t"])
-                    {
-                        unpauseData["t"] = true;
-                    }
+            // 冷却 30 秒
+            if ((DateTime.Now - lastUnpauseVoteTime).TotalSeconds < 30)
+            {
+                ReplyToUserCommand(player, "请稍后再发起解除暂停投票。");
+                return;
+            }
+            lastUnpauseVoteTime = DateTime.Now;
 
-                }
-                else if (player?.TeamNum == 3)
+            RecipientFilter allFilter = new();
+            foreach (var p in Utilities.GetPlayers())
+            {
+                if (p != null && p.IsValid && !p.IsBot && !p.IsHLTV
+                    && (p.TeamNum == 2 || p.TeamNum == 3)
+                    && p.Connected == PlayerConnectedState.Connected)
                 {
-                    unpauseTeamName = reverseTeamSides["CT"].teamName;
-                    remainingUnpauseTeam = reverseTeamSides["TERRORIST"].teamName;
-                    if (!(bool)unpauseData["ct"])
-                    {
-                        unpauseData["ct"] = true;
-                    }
-                }
-                else
-                {
-                    return;
-                }
-                if ((bool)unpauseData["t"] && (bool)unpauseData["ct"])
-                {
-                    PrintToAllChat(Localizer["matchzy.pause.teamsunpausedthematch"]);
-                    UnpauseMatch();
-                }
-                else if (unpauseTeamName == "Admin")
-                {
-                    PrintToAllChat(Localizer["matchzy.pause.adminunpausedthematch"]);
-                    UnpauseMatch();
-                }
-                else
-                {
-                    PrintToAllChat(Localizer["matchzy.pause.teamwantstounpause", unpauseTeamName, remainingUnpauseTeam]);
-                    // Server.PrintToChatAll($"{chatPrefix} {ChatColors.Green}{unpauseTeamName}{ChatColors.Default} wants to unpause the match. {ChatColors.Green}{remainingUnpauseTeam}{ChatColors.Default}, please write !unpause to confirm.");
-                }
-                if (!isPaused && pausedStateTimer != null)
-                {
-                    pausedStateTimer.Kill();
-                    pausedStateTimer = null;
+                    allFilter.Add(p);
                 }
             }
+
+            if (allFilter.Count == 0) return;
+
+            isVoteInProgress = true;
+            voteInProgressType = "unpause";
+            CPanoramaVote.votePassedMessage = "#SFUI_vote_passed";
+            CPanoramaVote.votePassedChatMessage = "Vote Passed!";
+            CPanoramaVote.vote_type_int = 10;
+            voteHandler.Init();
+
+            Server.NextFrame(() =>
+            {
+                voteHandler.SendYesNoVote(
+                    20.0f,
+                    player.Slot,
+                    "#SFUI_Vote_Unpause_PWA",
+                    "是否同意解除暂停？",
+                    allFilter,
+                    HandleUnpauseVoteResult,
+                    VoteHandlerCallback
+                );
+            });
         }
+
+        private bool HandleUnpauseVoteResult(YesNoVoteInfo info)
+        {
+            isVoteInProgress = false;
+            CPanoramaVote.CurrentVoteType = voteInProgressType;
+
+            int totalPlayers = Utilities.GetPlayers()
+                .Count(p => p != null && p.IsValid && !p.IsBot && !p.IsHLTV
+                         && (p.TeamNum == 2 || p.TeamNum == 3)
+                         && p.Connected == PlayerConnectedState.Connected);
+
+            Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] {ChatColors.Green}解除暂停投票结果: {ChatColors.Red}否 = {ChatColors.Green}{info.no_votes} | {ChatColors.Red}是 = {ChatColors.Green}{info.yes_votes} / {totalPlayers}");
+
+            if (info.yes_votes == totalPlayers && totalPlayers > 0)
+            {
+                Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 投票结果: {ChatColors.Green}解除暂停");
+                CPanoramaVote.votePassedMessage = "#SFUI_Vote_Unpause_Passed_PWA";
+                CPanoramaVote.votePassedChatMessage = "Vote Passed!";
+
+                StopAutoUnpauseTimer();
+                UnpauseMatch();
+                return true;
+            }
+
+            foreach (var p in Utilities.GetPlayers())
+            {
+                if (p == null || !p.IsValid || p.IsBot || p.IsHLTV || p.Connected != PlayerConnectedState.Connected)
+                    continue;
+
+                if (!votedPlayers.Contains(p.Slot))
+                {
+                    Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] {ChatColors.White}{p.PlayerName} {ChatColors.Red}投票超时");
+                }
+            }
+
+            Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 投票结果: {ChatColors.Red}未解除暂停（需要所有人同意）");
+            return false;
+        }
+
+        // ==================== 其余原有命令 ====================
 
         [ConsoleCommand("css_tac", "Starts a tactical timeout for the requested team")]
         public void OnTacCommand(CCSPlayerController? player, CommandInfo? command)
@@ -316,7 +458,6 @@ namespace MatchZy
                 Log($"[.tac command sent via chat] Sent by: {player.UserId}, connectedPlayers: {connectedPlayers}");
                 if (isPaused)
                 {
-                    // ReplyToUserCommand(player, "Match is already paused, cannot start a tactical timeout!");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.matchpaused"]);
                     return;
                 }
@@ -324,26 +465,16 @@ namespace MatchZy
                 if (player.TeamNum == 2)
                 {
                     if (gameRules.TerroristTimeOuts > 0)
-                    {
                         Server.ExecuteCommand("timeout_terrorist_start");
-                    }
                     else
-                    {
-                        // ReplyToUserCommand(player, "You do not have any tactical timeouts left!");
                         ReplyToUserCommand(player, Localizer["matchzy.cc.nomorepauses"]);
-                    }
                 }
                 else if (player.TeamNum == 3)
                 {
                     if (gameRules.CTTimeOuts > 0)
-                    {
                         Server.ExecuteCommand("timeout_ct_start");
-                    }
                     else
-                    {
-                        // ReplyToUserCommand(player, "You do not have any tactical timeouts left!");
                         ReplyToUserCommand(player, Localizer["matchzy.cc.nomorepauses"]);
-                    }
                 }
             }
         }
@@ -357,29 +488,17 @@ namespace MatchZy
                 if (matchStarted)
                 {
                     if (player == null)
-                    {
-                        // ReplyToUserCommand(player, $"Skip veto command cannot be used if match has already started!");
                         ReplyToUserCommand(player, Localizer["matchzy.cc.skipvetomatchstarted"]);
-                    }
                     else
-                    {
-                        // player.PrintToChat($"{chatPrefix} Skip veto command cannot be used if match has already started!");
                         PrintToPlayerChat(player, Localizer["matchzy.cc.skipvetomatchstarted"]);
-                    }
                 }
                 else
                 {
                     SkipVeto();
                     if (player == null)
-                    {
-                        // ReplyToUserCommand(player, $"Veto phase has been cancelled!");
                         ReplyToUserCommand(player, Localizer["matchzy.cc.skipveto"]);
-                    }
                     else
-                    {
-                        // player.PrintToChat($"{chatPrefix} Veto phase has been cancelled!");
                         PrintToPlayerChat(player, Localizer["matchzy.cc.skipveto"]);
-                    }
                 }
             }
             else
@@ -389,29 +508,42 @@ namespace MatchZy
         }
 
         [ConsoleCommand("css_roundknife", "Toggles knife round for the match")]
-        [ConsoleCommand("css_rk", "Toggles knife round for the match")]
-        public void OnKnifeCommand(CCSPlayerController? player, CommandInfo? command)
-        {
-            if (IsPlayerAdmin(player, "css_roundknife", "@css/config"))
-            {
-                isKnifeRequired = !isKnifeRequired;
-                string knifeStatus = isKnifeRequired ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
-                if (player == null)
-                {
-                    // ReplyToUserCommand(player, $"Knife round is now {knifeStatus}!");
-                    ReplyToUserCommand(player, Localizer["matchzy.cc.roundknife", knifeStatus]);
-                }
-                else
-                {
-                    // player.PrintToChat($"{chatPrefix} Knife round is now {ChatColors.Green}{knifeStatus}{ChatColors.Default}!");
-                    PrintToPlayerChat(player, Localizer["matchzy.cc.roundknife", knifeStatus]);
-                }
-            }
-            else
-            {
-                SendPlayerNotAdminMessage(player);
-            }
-        }
+        [ConsoleCommand("css_rk", "Sets knife round state for the match (0 = disabled, 1 = enabled)")]
+		public void OnKnifeCommand(CCSPlayerController? player, CommandInfo? command)
+{
+    if (!IsPlayerAdmin(player, "css_roundknife", "@css/config"))
+    {
+        SendPlayerNotAdminMessage(player);
+        return;
+    }
+
+    string args = command?.ArgString.Trim() ?? "";
+    
+    if (args == "1")
+    {
+        isKnifeRequired = true;
+    }
+    else if (args == "0")
+    {
+        isKnifeRequired = false;
+    }
+    else
+    {
+        ReplyToUserCommand(player, $"{Localizer["matchzy.cc.invalid_argument"]} (use 0 or 1)");
+        return;
+    }
+
+    string knifeStatus = isKnifeRequired ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
+    
+    if (player == null)
+    {
+        ReplyToUserCommand(player, Localizer["matchzy.cc.roundknife", knifeStatus]);
+    }
+    else
+    {
+        PrintToPlayerChat(player, Localizer["matchzy.cc.roundknife", knifeStatus]);
+    }
+}
 
         [ConsoleCommand("css_readyrequired", "Sets number of ready players required to start the match")]
         public void OnReadyRequiredCommand(CCSPlayerController? player, CommandInfo command)
@@ -426,7 +558,6 @@ namespace MatchZy
                 else
                 {
                     string minimumReadyRequiredFormatted = (player == null) ? $"{minimumReadyRequired}" : $"{ChatColors.Green}{minimumReadyRequired}{ChatColors.Default}";
-                    // ReplyToUserCommand(player, $"Current Ready Required: {minimumReadyRequiredFormatted}. Usage: !readyrequired <number_of_ready_players_required>");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.minreadyrequired", minimumReadyRequiredFormatted]);
                 }
             }
@@ -445,23 +576,17 @@ namespace MatchZy
             {
                 string knifeStatus = isKnifeRequired ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
                 string playoutStatus = isPlayOutEnabled ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
-                // player.PrintToChat($"{chatPrefix} Current Settings:");
                 PrintToPlayerChat(player, Localizer["matchzy.cc.currentsettings"]);
-                // player.PrintToChat($"{chatPrefix} Knife: {ChatColors.Green}{knifeStatus}{ChatColors.Default}");
                 PrintToPlayerChat(player, Localizer["matchzy.cc.knifestatus", knifeStatus]);
                 if (isMatchSetup)
                 {
-                    // player.PrintToChat($"{chatPrefix} Minimum Ready Players Required (Per Team): {ChatColors.Green}{matchConfig.MinPlayersToReady}{ChatColors.Default}");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.minreadyplayersperteam", matchConfig.MinPlayersToReady]);
-                    // player.PrintToChat($"{chatPrefix} Minimum Ready Spectators Required: {ChatColors.Green}{matchConfig.MinSpectatorsToReady}{ChatColors.Default}");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.minreadyspecs", matchConfig.MinSpectatorsToReady]);
                 }
                 else
                 {
-                    // player.PrintToChat($"{chatPrefix} Minimum Ready Required: {ChatColors.Green}{minimumReadyRequired}{ChatColors.Default}");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.minreadyplayers", minimumReadyRequired]);
                 }
-                // player.PrintToChat($"{chatPrefix} Playout: {ChatColors.Green}{playoutStatus}{ChatColors.Default}");
                 PrintToPlayerChat(player, Localizer["matchzy.cc.playoutstatus", playoutStatus]);
             }
             else
@@ -479,7 +604,6 @@ namespace MatchZy
             HandleEndMatchCommand(player, winnerArg);
         }
 
-        // winnerArg: "" to cancel the match, or "team1" / "team2" to end it with that team as the winner.
         public void HandleEndMatchCommand(CCSPlayerController? player, string winnerArg)
         {
             if (IsPlayerAdmin(player, "css_endmatch", "@css/config"))
@@ -500,11 +624,9 @@ namespace MatchZy
                     }
                     if (forcedWinner != null && !isMatchSetup && !matchStarted)
                     {
-                        // Nothing to award: no match is loaded and none has started.
                         ReplyToUserCommand(player, Localizer["matchzy.cc.endmatchnomatch"]);
                         return;
                     }
-                    // Server.PrintToChatAll($"{chatPrefix} An admin force-ended the match.");
                     PrintToAllChat(Localizer["matchzy.cc.endmatch"]);
                     if ((isMatchSetup || matchStarted) && !seriesEnded)
                     {
@@ -517,7 +639,6 @@ namespace MatchZy
                 }
                 else
                 {
-                    // ReplyToUserCommand(player, "Practice mode is active, cannot end the match.");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.endmatchispracc"]);
                 }
             }
@@ -537,7 +658,6 @@ namespace MatchZy
                 {
                     if (matchStarted && liveMatchId != -1 && !seriesEnded)
                     {
-                        // The restarted match is abandoned: give it an end time (with no winner) so it does not look like it is still running.
                         long matchId = liveMatchId;
                         (int team1SeriesScore, int team2SeriesScore) = (matchzyTeam1.seriesScore, matchzyTeam2.seriesScore);
                         database.SetMatchEndData(matchId, "", team1SeriesScore, team2SeriesScore);
@@ -546,7 +666,6 @@ namespace MatchZy
                 }
                 else
                 {
-                    // ReplyToUserCommand(player, "Practice mode is active, cannot restart the match.");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.rrispracc"]);
                 }
             }
@@ -566,7 +685,6 @@ namespace MatchZy
         [ConsoleCommand("css_rmap", "Reloads the current map")]
         private void OnMapReloadCommand(CCSPlayerController? player, CommandInfo? command)
         {
-
             if (!IsPlayerAdmin(player, "css_rmap", "@css/map"))
             {
                 SendPlayerNotAdminMessage(player);
@@ -574,7 +692,7 @@ namespace MatchZy
             }
             string currentMapName = Server.MapName;
             if (long.TryParse(currentMapName, out _))
-            { // Check if mapName is a long for workshop map ids
+            {
                 KickBots();
                 Server.ExecuteCommand($"host_workshop_map \"{currentMapName}\"");
             }
@@ -585,7 +703,6 @@ namespace MatchZy
             }
             else
             {
-                // ReplyToUserCommand(player, "Invalid map name!");
                 ReplyToUserCommand(player, Localizer["matchzy.cc.invalidmap"]);
             }
         }
@@ -599,18 +716,15 @@ namespace MatchZy
             {
                 if (isPractice)
                 {
-                    // ReplyToUserCommand(player, "Cannot start a match while in practice mode. Please use .exitprac command to exit practice mode first!");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.startisprac"]);
                     return;
                 }
                 if (matchStarted)
                 {
-                    //ReplyToUserCommand(player, "Start command cannot be used if match is already started! If you want to unpause, please use .unpause");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.startmatchstarted"]);
                 }
                 else
                 {
-                    //Server.PrintToChatAll($"{chatPrefix} {ChatColors.Green}Admin{ChatColors.Default} has started the game!");
                     PrintToAllChat(Localizer["matchzy.cc.gamestarted"]);
                     HandleMatchStart();
                 }
@@ -668,7 +782,6 @@ namespace MatchZy
 
             if (matchStarted)
             {
-                // ReplyToUserCommand(player, "MatchZy is already in match mode!");
                 ReplyToUserCommand(player, Localizer["matchzy.cc.match"]);
                 return;
             }
@@ -687,7 +800,6 @@ namespace MatchZy
 
             if (matchStarted)
             {
-                //ReplyToUserCommand(player, "MatchZy is already in match mode!");
                 ReplyToUserCommand(player, Localizer["matchzy.cc.exitprac"]);
                 return;
             }
@@ -705,9 +817,7 @@ namespace MatchZy
             }
             Log($"[RCON] {player?.PlayerName ?? "Console"} ({player?.SteamID.ToString() ?? "-"}) executed: {MatchZySecurity.RedactConsoleCommand(command.ArgString)}");
             Server.ExecuteCommand(command.ArgString);
-            // ReplyToUserCommand(player, "Command sent successfully!");
             ReplyToUserCommand(player, Localizer["matchzy.cc.rcon"]);
-
         }
 
         [ConsoleCommand("css_help", "Triggers provided command on the server")]
@@ -724,18 +834,11 @@ namespace MatchZy
                 isPlayOutEnabled = !isPlayOutEnabled;
                 string playoutStatus = isPlayOutEnabled ? Localizer["matchzy.cc.enabled"] : Localizer["matchzy.cc.disabled"];
                 if (player == null)
-                {
-                    // ReplyToUserCommand(player, $"Playout is now {playoutStatus}!");
                     ReplyToUserCommand(player, Localizer["matchzy.cc.playout", playoutStatus]);
-                }
                 else
-                {
-                    // player.PrintToChat($"{chatPrefix} Playout is now {ChatColors.Green}{playoutStatus}{ChatColors.Default}!");
                     PrintToPlayerChat(player, Localizer["matchzy.cc.playout", playoutStatus]);
-                }
 
                 HandlePlayoutConfig();
-
             }
             else
             {
@@ -758,28 +861,28 @@ namespace MatchZy
             Regex regex = new(@"ServerVersion=(\d+)");
             Match match = regex.Match(steamInfContent);
 
-            // Extract the version number
             string? serverVersion = match.Success ? match.Groups[1].Value : null;
-
-            // Currently returning only server version to show server status as available on Get5
             command.ReplyToCommand((serverVersion != null) ? $"Protocol version {serverVersion} [{serverVersion}/{serverVersion}]" : "Unable to get server version");
         }
 
-        // Overrides noclip console command. Perform the changes on server side.
-        public HookResult OnConsoleNoClip(CCSPlayerController? player, CommandInfo? cmd) {
+        public HookResult OnConsoleNoClip(CCSPlayerController? player, CommandInfo? cmd)
+        {
             if (player == null || !player.PawnIsAlive || player.Team == CsTeam.Spectator || player.Team == CsTeam.None)
                 return HookResult.Stop;
             bool cheatsEnabled = ConVar.Find("sv_cheats")!.GetPrimitiveValue<bool>();
-            if (!cheatsEnabled) {
+            if (!cheatsEnabled)
+            {
                 return HookResult.Stop;
             }
 
-            // inspired by cs2-noclip
-            if (player.PlayerPawn.Value!.MoveType == MoveType_t.MOVETYPE_NOCLIP) {
+            if (player.PlayerPawn.Value!.MoveType == MoveType_t.MOVETYPE_NOCLIP)
+            {
                 player.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_WALK;
                 player.PlayerPawn.Value.ActualMoveType = MoveType_t.MOVETYPE_WALK;
                 Utilities.SetStateChanged(player.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
-            } else {
+            }
+            else
+            {
                 player.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_NOCLIP;
                 player.PlayerPawn.Value.ActualMoveType = MoveType_t.MOVETYPE_OBSERVER;
                 Utilities.SetStateChanged(player.PlayerPawn.Value, "CBaseEntity", "m_MoveType");

@@ -15,6 +15,9 @@ public partial class MatchZy
     public int maxTechPauses = 0;
     public int techPauseTime = 0;
 
+    public int tPauseCount = 0;
+    public int ctPauseCount = 0;
+
     // Technical pauses used this map, by team number (1 / 2).
     private readonly int[] techPausesUsed = new int[3];
 
@@ -127,7 +130,7 @@ public partial class MatchZy
                 : Localizer["matchzy.pause.techhintawaiting", team.teamName, side, count];
             foreach (var player in playerData.Values)
             {
-                if (player.IsValid && !player.IsBot) player.PrintToCenter(hint);
+             //if (player.IsValid && !player.IsBot) player.PrintToCenter(hint);
             }
         }
         catch (Exception e)
