@@ -1429,7 +1429,7 @@ private void StartAutoUnpauseTimer()
         if (pauseStartTime == DateTime.MinValue)
         {
             pauseStartTime = DateTime.Now;
-            ShowPauseRemainingAlert(duration);
+            ShowPauseRemainingAlert(duration, pauseTeamName1);
             return;
         }
 
@@ -1443,7 +1443,7 @@ private void StartAutoUnpauseTimer()
             return;
         }
 
-        ShowPauseRemainingAlert(remaining);
+        ShowPauseRemainingAlert(remaining, pauseTeamName1);
 
     }, TimerFlags.REPEAT);
 }
@@ -1462,13 +1462,13 @@ private int GetPauseRemainingSeconds()
 
     return Math.Max(0, pauseTime.Value - (int)(DateTime.Now - pauseStartTime).TotalSeconds);
 }
-private void ShowPauseRemainingAlert(int remainingSeconds)
+private void ShowPauseRemainingAlert(int remainingSeconds, string pauseTeamLabel)
 {
     string mm = (remainingSeconds / 60).ToString("D2");
     string ss = (remainingSeconds % 60).ToString("D2");
     VirtualFunctions.ClientPrintAll(
         HudDestination.Alert,
-        $"暂停还剩 {mm}:{ss}\n输入 .un 解除暂停。",
+        $"{pauseTeamLabel}暂停还剩 {mm}:{ss}\n输入 .un 解除暂停",
         0, 0, 0, 0, 0
     );
 }
@@ -1484,7 +1484,7 @@ private void SetMatchPausedFlags()
     if (pauseTeamName1 == "管理员强制")
     {
         VirtualFunctions.ClientPrintAll(
-            HudDestination.Alert,
+            HudDestination.Center,
             "比赛由管理员暂停，请等待管理员解除暂停。您无法投票解除暂停。",
             0, 0, 0, 0, 0
         );
