@@ -155,6 +155,16 @@ private HashSet<int> votedPlayers = new HashSet<int>();
             
             LoadAdmins();
 
+            // 注册投票事件
+        RegisterEventHandler<EventVoteCast>((@event, info) =>
+            {
+                if (voteHandler != null)
+                {
+                 voteHandler.VoteCast(@event);
+                }
+                return HookResult.Continue;
+                });
+
             database.InitializeDatabase(ModuleDirectory);
 
             // Ready-up time limit (get5_time_to_start), checked every second like Get5's Timer_CheckReady. Not tied to a map.
