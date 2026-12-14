@@ -366,8 +366,8 @@ namespace MatchZy
                 return;
             }
 
-            // 冷却 30 秒
-            if ((DateTime.Now - lastUnpauseVoteTime).TotalSeconds < 30)
+            // 冷却 10 秒
+            if ((DateTime.Now - lastUnpauseVoteTime).TotalSeconds < 10)
             {
                 ReplyToUserCommand(player, "请稍后再发起解除暂停投票。");
                 return;
@@ -388,7 +388,7 @@ namespace MatchZy
             if (allFilter.Count == 0) return;
 
             isVoteInProgress = true;
-            voteInProgressType = "unpause";
+            voteInProgressType = "解除暂停";
             CPanoramaVote.votePassedMessage = "#SFUI_vote_passed";
             CPanoramaVote.votePassedChatMessage = "Vote Passed!";
             CPanoramaVote.vote_type_int = 10;

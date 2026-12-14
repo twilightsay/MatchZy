@@ -341,7 +341,15 @@ private HashSet<int> votedPlayers = new HashSet<int>();
                             return HookResult.Stop;
                         }
                     }
-                }
+
+                    // 正式比赛 或 刀局选边阶段：完全禁止换队
+                    if ((isMatchLive || isSideSelectionPhase) && !isPractice && !isWarmup)
+                    {
+                        return HookResult.Stop;
+                    }
+
+                        return HookResult.Continue;
+                    }
                 return HookResult.Continue;
             });
 

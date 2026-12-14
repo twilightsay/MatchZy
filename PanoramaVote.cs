@@ -25,7 +25,7 @@ public enum YesNoVoteEndReason
 {
     VoteEnd_AllVotes,  // All possible votes were cast
     VoteEnd_TimeUp = 11,    // Time ran out
-    VoteEnd_Cancelled  // The vote got cancelled
+    VoteEnd_Cancelled = 5  // The vote got cancelled
 }
 
 public enum YesNoVoteAction

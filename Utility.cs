@@ -21,6 +21,9 @@ namespace MatchZy
     public partial class MatchZy
     {
         private string pauseTeamName1 = "";
+        private readonly System.Diagnostics.Stopwatch pauseStopwatch = new();
+        // 暂停真正开始后在 Stopwatch 时间轴上的截止毫秒数；-1 表示尚未锁定
+        private long pauseDeadlineMs = -1;
         public const string warmupCfgPath = "MatchZy/warmup.cfg";
         public const string afterknifeWarmupCfgPath = "MatchZy/after_knife.cfg";
         public const string knifeCfgPath = "MatchZy/knife.cfg";
@@ -1407,7 +1410,7 @@ private void StartAutoUnpauseTimer()
     int duration = pauseTime.Value;
     if (duration <= 0) return;
 
-    // 先不立刻开始计时，等进入冻结时间再开始
+    // 0.5s 采样；Alert 通道本身是覆盖式显示，不会堆叠刷屏
     autoUnpauseTimer = AddTimer(0.5f, () =>
     {
         if (!isPaused)
@@ -1419,16 +1422,17 @@ private void StartAutoUnpauseTimer()
         var gameRules = Utilities.FindAllEntitiesByDesignerName<CCSGameRulesProxy>("cs_gamerules")
             .FirstOrDefault()?.GameRules;
 
-        // 还没进入冻结时间，继续等待
+        // 还没进入冻结时间，继续等待（这段时间不计入暂停时长）
         if (gameRules == null || !gameRules.FreezePeriod)
         {
             return;
         }
 
-        // 第一次进入冻结时间，开始正式计时
-        if (pauseStartTime == DateTime.MinValue)
+        // 第一次进入冻结时间：锁定截止时刻，只设置一次
+        if (pauseDeadlineMs < 0)
         {
-            pauseStartTime = DateTime.Now;
+            pauseStopwatch.Restart();
+            pauseDeadlineMs = duration * 1000L;
             ShowPauseRemainingAlert(duration, pauseTeamName1);
             return;
         }
@@ -1438,11 +1442,18 @@ private void StartAutoUnpauseTimer()
         if (remaining <= 0)
         {
             StopAutoUnpauseTimer();
+
+            if (isVoteInProgress && voteInProgressType == "解除暂停")
+            {
+                isVoteInProgress = false;
+                voteHandler?.CancelVote();
+                //Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 暂停时间已耗尽，解除暂停投票已自动结束。");
+            }
+
             Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] 暂停时间已耗尽，比赛自动恢复。");
             UnpauseMatch();
             return;
         }
-
         ShowPauseRemainingAlert(remaining, pauseTeamName1);
 
     }, TimerFlags.REPEAT);
@@ -1452,16 +1463,20 @@ private void StopAutoUnpauseTimer()
 {
     autoUnpauseTimer?.Kill();
     autoUnpauseTimer = null;
-    pauseStartTime = DateTime.MinValue;   // 重置，方便下次重新开始
+
+    pauseStopwatch.Reset();
+    pauseDeadlineMs = -1;
 }
 
 private int GetPauseRemainingSeconds()
 {
-    if (pauseStartTime == DateTime.MinValue)
+    if (pauseDeadlineMs < 0)
         return pauseTime.Value;
 
-    return Math.Max(0, pauseTime.Value - (int)(DateTime.Now - pauseStartTime).TotalSeconds);
+    long remainingMs = pauseDeadlineMs - pauseStopwatch.ElapsedMilliseconds;
+    return remainingMs <= 0 ? 0 : (int)((remainingMs + 999) / 1000);
 }
+
 private void ShowPauseRemainingAlert(int remainingSeconds, string pauseTeamLabel)
 {
     string mm = (remainingSeconds / 60).ToString("D2");
