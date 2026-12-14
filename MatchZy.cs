@@ -333,25 +333,26 @@ private HashSet<int> votedPlayers = new HashSet<int>();
             });
 
             AddCommandListener("jointeam", (player, info) =>
-            {
-                if ((isMatchSetup || isVeto) && player != null && player.IsValid) {
-                    if (int.TryParse(info.ArgByIndex(1), out int joiningTeam)) {
-                        int playerTeam = (int)GetPlayerTeam(player);
-                        if (joiningTeam != playerTeam) {
-                            return HookResult.Stop;
-                        }
-                    }
+{
+    // 只要比赛已经开始（包括选边阶段），就禁止换队
+    if (matchStarted && !isWarmup && !isPractice)
+    {
+        return HookResult.Stop;
+    }
 
-                    // 正式比赛 或 刀局选边阶段：完全禁止换队
-                    if ((isMatchLive || isSideSelectionPhase) && !isPractice && !isWarmup)
-                    {
-                        return HookResult.Stop;
-                    }
+    // 原来的 MatchSetup / Veto 逻辑保留
+    if ((isMatchSetup || isVeto) && player != null && player.IsValid)
+    {
+        if (int.TryParse(info.ArgByIndex(1), out int joiningTeam))
+        {
+            int playerTeam = (int)GetPlayerTeam(player);
+            if (joiningTeam != playerTeam)
+                return HookResult.Stop;
+        }
+    }
 
-                        return HookResult.Continue;
-                    }
-                return HookResult.Continue;
-            });
+    return HookResult.Continue;
+});
 
             AddCommandListener("noclip", OnConsoleNoClip); // Override noclip
 
