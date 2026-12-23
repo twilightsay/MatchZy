@@ -486,6 +486,9 @@ namespace MatchZy
                 readyAvailable = true;
                 isPaused = false;
                 isMatchSetup = false;
+                tPauseCount = 0;
+                ctPauseCount = 0;
+
 
                 isWarmup = true;
                 isKnifeRound = false;
@@ -1354,26 +1357,28 @@ namespace MatchZy
 
     Server.NextFrame(() =>
     {
+        int initiatorSlot = player.Slot;
         voteHandler.SendYesNoVote(
             20.0f,
             player.Slot,
             "#SFUI_Vote_Start_Timeout",
             $"{pauseTeamLabel} 是否暂停比赛？",
             teamFilter,
-            (info) => HandlePauseVoteResult(info, pauseTeamName, pauseTeamLabel, teamNum, teamNumber),
-            VoteHandlerCallback
+            (info) => HandlePauseVoteResult(info, pauseTeamName, pauseTeamLabel, teamNum, teamNumber,initiatorSlot),
+            VoteHandlerCallback,
+            earlyPassYesVotes: 1
         );
     });
 }
 
-private bool HandlePauseVoteResult(YesNoVoteInfo info, string pauseTeamName, string pauseTeamLabel, int teamNum, int teamNumber)
+private bool HandlePauseVoteResult(YesNoVoteInfo info, string pauseTeamName, string pauseTeamLabel, int teamNum, int teamNumber, int initiatorSlot)
 {
     isVoteInProgress = false;
     CPanoramaVote.CurrentVoteType = voteInProgressType;
 
     Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] {ChatColors.Green}暂停比赛投票结束: {ChatColors.Red}否 = {ChatColors.Green}{info.no_votes} | {ChatColors.Red}是 = {ChatColors.Green}{info.yes_votes}");
 
-    if (info.yes_votes <= info.no_votes)
+    if (info.yes_votes < 1)
     {
         Server.PrintToChatAll($"[{ChatColors.Green}比赛系统{ChatColors.White}] {ChatColors.Red}{pauseTeamLabel} 的暂停比赛投票未通过。");
         return false;
@@ -1391,7 +1396,16 @@ private bool HandlePauseVoteResult(YesNoVoteInfo info, string pauseTeamName, str
         remainingPauses = maxPauseCount.Value - ctPauseCount;
     }
 
-    PrintToAllChat($"{pauseTeamLabel}已投票暂停比赛。暂停剩余{ChatColors.Green}{remainingPauses}次。");
+    //PrintToAllChat($"{pauseTeamLabel}已投票暂停比赛。暂停剩余{ChatColors.Green}{remainingPauses}次。");
+    var initiator = Utilities.GetPlayerFromSlot(initiatorSlot);
+    if (initiator != null && initiator.IsValid)
+    {
+    PrintPlayerPaused(initiator, remainingPauses);
+    }
+    else
+    {
+    PrintToAllChat($"{pauseTeamLabel} 暂停了比赛。暂停剩余{ChatColors.Green}{remainingPauses}{ChatColors.Default}次。");
+    }
 
     unpauseData["pauseTeam"] = pauseTeamName;
     pauseTeamName1 = pauseTeamLabel;
@@ -1401,6 +1415,37 @@ private bool HandlePauseVoteResult(YesNoVoteInfo info, string pauseTeamName, str
     StartAutoUnpauseTimer();
 
     return true;
+}
+
+    private void PrintPlayerPaused(CCSPlayerController player, int remainingPauses)
+{
+    char playerColor = GetPlayerColor(player);   // 个人颜色（圆点）
+    char teamColor = GetTeamColor(player);       // 队伍颜色（名字）
+
+    Server.PrintToChatAll($"{ChatColors.Default}{playerColor}● {teamColor}{player.PlayerName}{ChatColors.Default} 暂停了比赛。暂停剩余{ChatColors.Green}{remainingPauses}{ChatColors.Default}次。");
+}
+
+private char GetPlayerColor(CCSPlayerController player)
+{
+    return player.CompTeammateColor switch
+    {
+        0 => ChatColors.LightBlue,
+        1 => ChatColors.Green,
+        2 => ChatColors.Yellow,
+        3 => ChatColors.Orange,
+        4 => ChatColors.Purple,
+        _ => ChatColors.Default
+    };
+}
+
+private char GetTeamColor(CCSPlayerController player)
+{
+    return player.TeamNum switch
+    {
+        2 => ChatColors.Orange,     // T
+        3 => ChatColors.LightBlue,  // CT
+        _ => ChatColors.Default
+    };
 }
 
 private void StartAutoUnpauseTimer()
@@ -1483,7 +1528,7 @@ private void ShowPauseRemainingAlert(int remainingSeconds, string pauseTeamLabel
     string ss = (remainingSeconds % 60).ToString("D2");
     VirtualFunctions.ClientPrintAll(
         HudDestination.Alert,
-        $"{pauseTeamLabel}暂停还剩 {mm}:{ss}\n输入 .un 解除暂停",
+        $"{pauseTeamLabel}暂停时间还剩 {mm}:{ss},输入 .un 解除暂停",
         0, 0, 0, 0, 0
     );
 }

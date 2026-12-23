@@ -61,6 +61,7 @@ public class CPanoramaVote
 {
     private int m_iVoteCount = 0;
     private bool m_bIsVoteInProgress = false;
+    private int m_iEarlyPassYesVotes = 0;   // 0 表示不启用，>0 表示达到这个赞成票数就提前结束
     private YesNoVoteHandler? m_VoteHandler = null;
     private YesNoVoteResult? m_VoteResult = null;
     private int m_iVoterCount;
@@ -93,6 +94,7 @@ public class CPanoramaVote
         m_VoteResult = null;
         m_szCurrentVoteTitle = string.Empty;
         m_szCurrentVoteDetailStr = string.Empty;
+        m_iEarlyPassYesVotes = 0;
 
         if(voteController != null) // Reset the vote controller
         {
@@ -238,7 +240,7 @@ public class CPanoramaVote
     /// <param name="resultCallback">Called when the vote has finished.</param>
     /// <param name="handler">Called when a menu action is completed.</param>
     /// <returns>True if the vote was successfully started, otherwise false.</returns>
-    public bool SendYesNoVote(float flDuration, int iCaller, string sVoteTitle, string sDetailStr, RecipientFilter pFilter, YesNoVoteResult resultCallback, YesNoVoteHandler? handler = null)
+    public bool SendYesNoVote(float flDuration, int iCaller, string sVoteTitle, string sDetailStr, RecipientFilter pFilter, YesNoVoteResult resultCallback, YesNoVoteHandler? handler = null, int earlyPassYesVotes = 0)
     {
         if(VoteController == null)
             return false;
@@ -268,6 +270,7 @@ public class CPanoramaVote
 
         m_VoteResult = resultCallback;
         m_VoteHandler = handler;
+        m_iEarlyPassYesVotes = earlyPassYesVotes;
 
         m_iCurrentVoteCaller = iCaller;
         m_szCurrentVoteTitle = sVoteTitle;
@@ -276,13 +279,14 @@ public class CPanoramaVote
         SendVoteStartUM(pFilter);
 
         m_VoteHandler?.Invoke(YesNoVoteAction.VoteAction_Start, 0, 0);
-        // �÷������Զ�Ͷ "ͬ��"
-        if (iCaller != VoteConstants.VOTE_CALLER_SERVER) // ȷ�����Ƿ����������
+        if (iCaller != VoteConstants.VOTE_CALLER_SERVER)
         {
             m_VoteHandler?.Invoke(YesNoVoteAction.VoteAction_Vote, iCaller, (int)CastVote.VOTE_OPTION1);
             VoteController.VotesCast[iCaller] = (int)CastVote.VOTE_OPTION1;
             VoteController.VoteOptionCount[(int)CastVote.VOTE_OPTION1]++;
             UpdateVoteCounts();
+                // 只给发起人重发 VoteStart，让其客户端面板读取已投状态
+            SendVoteStartUM(new RecipientFilter(iCaller));
             CheckForEarlyVoteClose();
         }
 
@@ -360,15 +364,26 @@ public class CPanoramaVote
     /// Checks if the vote can be closed early based on the number of votes cast.
     /// </summary>
     private void CheckForEarlyVoteClose()
-    {
-        if(VoteController == null)return;
+{
+    if (VoteController == null) return;
 
-        int votes = VoteController.VoteOptionCount[(int)CastVote.VOTE_OPTION1] + VoteController.VoteOptionCount[(int)CastVote.VOTE_OPTION2];
-        if (votes >= m_iVoterCount)
-        {
-            Server.NextFrame(() => EndVote(YesNoVoteEndReason.VoteEnd_AllVotes));
-        }
+    int yesVotes = VoteController.VoteOptionCount[(int)CastVote.VOTE_OPTION1];
+    int noVotes  = VoteController.VoteOptionCount[(int)CastVote.VOTE_OPTION2];
+    int totalVotes = yesVotes + noVotes;
+
+    // 全员投完
+    if (totalVotes >= m_iVoterCount)
+    {
+        Server.NextFrame(() => EndVote(YesNoVoteEndReason.VoteEnd_AllVotes));
+        return;
     }
+
+    // 达到指定赞成票数提前通过
+    if (m_iEarlyPassYesVotes > 0 && yesVotes >= m_iEarlyPassYesVotes)
+    {
+        Server.NextFrame(() => EndVote(YesNoVoteEndReason.VoteEnd_AllVotes));
+    }
+}
     /// <summary>
     /// Cancels the current vote.
     /// </summary>
