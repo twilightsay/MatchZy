@@ -7,6 +7,7 @@ using CounterStrikeSharp.API.Modules.Utils;
 using CounterStrikeSharp.API.Modules.Timers;
 using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Admin;
+using CounterStrikeSharp.API.Modules.UserMessages;
 using System.Text.RegularExpressions;
 using System.Text;
 using Newtonsoft.Json.Linq;
@@ -1417,35 +1418,35 @@ private bool HandlePauseVoteResult(YesNoVoteInfo info, string pauseTeamName, str
     return true;
 }
 
-    private void PrintPlayerPaused(CCSPlayerController player, int remainingPauses)
+private void PrintPlayerPaused(CCSPlayerController player, int remainingPauses)
 {
-    char playerColor = GetPlayerColor(player);   // 个人颜色（圆点）
-    char teamColor = GetTeamColor(player);       // 队伍颜色（名字）
+    if (player == null || !player.IsValid) return;
 
-    Server.PrintToChatAll($"{ChatColors.Default}{playerColor}● {teamColor}{player.PlayerName}{ChatColors.Default} 暂停了比赛。暂停剩余{ChatColors.Green}{remainingPauses}{ChatColors.Default}次。");
-}
-
-private char GetPlayerColor(CCSPlayerController player)
-{
-    return player.CompTeammateColor switch
+    try
     {
-        0 => ChatColors.LightBlue,
-        1 => ChatColors.Green,
-        2 => ChatColors.Yellow,
-        3 => ChatColors.Orange,
-        4 => ChatColors.Purple,
+        UserMessage message = UserMessage.FromId(118); // CUserMessageSayText2
+        message.SetInt("entityindex", (int)player.Index);
+        message.SetBool("chat", true);
+        message.SetString("messagename", $" \x03%s1\x01 暂停了比赛。暂停剩余 {ChatColors.Green}%s2\x01 次。");
+        message.SetString("param1", player.PlayerName);
+        message.SetString("param2", remainingPauses.ToString());
+        message.Recipients.AddAllPlayers();
+        message.Send();
+        return;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[SayText2 Error] {ex.Message}");
+    }
+
+    // 兜底
+    char teamColor = player.TeamNum switch
+    {
+        2 => ChatColors.Gold,
+        3 => ChatColors.LightBlue,
         _ => ChatColors.Default
     };
-}
-
-private char GetTeamColor(CCSPlayerController player)
-{
-    return player.TeamNum switch
-    {
-        2 => ChatColors.Orange,     // T
-        3 => ChatColors.LightBlue,  // CT
-        _ => ChatColors.Default
-    };
+    Server.PrintToChatAll($" {teamColor}{player.PlayerName}{ChatColors.Default} 暂停了比赛。暂停剩余 {ChatColors.Green}{remainingPauses}{ChatColors.Default} 次。");
 }
 
 private void StartAutoUnpauseTimer()
